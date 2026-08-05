@@ -10,11 +10,15 @@
  *   TWILIO_AUTH_TOKEN    - Twilio Auth Token
  *   TWILIO_WHATSAPP_FROM - Twilio WhatsApp sender, e.g. "whatsapp:+14155238886"
  *   TWILIO_WHATSAPP_TO   - Recipient WhatsApp number, e.g. "whatsapp:+972501234567"
- *   TWILIO_CONTENT_SID   - Approved Content Template SID (starts with "HX...").
- *                          Template body must have two variables: {{1}} filename, {{2}} link.
- *                          WhatsApp requires an approved template for business-initiated
- *                          messages outside the 24h session window; plain Body text is
- *                          rejected with error 21654 in that case.
+ *
+ * This sends plain free-text messages (Body), which Twilio only allows
+ * within a 24h WhatsApp session window since the recipient last messaged
+ * in (or right after they join the sandbox). Outside that window Twilio
+ * rejects the send with error 21654, requiring an approved Content
+ * Template instead - that needs a paid Twilio account, so isn't used here.
+ * Have the recipient re-message the sandbox number periodically to keep
+ * the window open. A failed send is logged via console.error but does not
+ * retry or alert anywhere else.
  *
  * Entry points:
  *   checkForNewVideos() - run on a time-driven trigger (see createTrigger)
@@ -27,7 +31,6 @@ const PROP_TWILIO_SID = 'TWILIO_ACCOUNT_SID';
 const PROP_TWILIO_TOKEN = 'TWILIO_AUTH_TOKEN';
 const PROP_TWILIO_FROM = 'TWILIO_WHATSAPP_FROM';
 const PROP_TWILIO_TO = 'TWILIO_WHATSAPP_TO';
-const PROP_TWILIO_CONTENT_SID = 'TWILIO_CONTENT_SID';
 
 const POLL_INTERVAL_MINUTES = 10;
 
@@ -60,23 +63,22 @@ function isVideo(file) {
 }
 
 function notifyNewVideo(file) {
-  sendWhatsAppMessage(file.getName(), file.getUrl());
+  const message = `New video uploaded: ${file.getName()}\n${file.getUrl()}`;
+  sendWhatsAppMessage(message);
 }
 
-function sendWhatsAppMessage(fileName, fileUrl) {
+function sendWhatsAppMessage(body) {
   const props = PropertiesService.getScriptProperties();
   const sid = props.getProperty(PROP_TWILIO_SID);
   const token = props.getProperty(PROP_TWILIO_TOKEN);
   const from = props.getProperty(PROP_TWILIO_FROM);
   const to = props.getProperty(PROP_TWILIO_TO);
-  const contentSid = props.getProperty(PROP_TWILIO_CONTENT_SID);
 
   const missing = [
     [PROP_TWILIO_SID, sid],
     [PROP_TWILIO_TOKEN, token],
     [PROP_TWILIO_FROM, from],
     [PROP_TWILIO_TO, to],
-    [PROP_TWILIO_CONTENT_SID, contentSid],
   ].filter(([, value]) => !value).map(([name]) => name);
   if (missing.length > 0) {
     throw new Error(`Missing script properties: ${missing.join(', ')}`);
@@ -85,12 +87,7 @@ function sendWhatsAppMessage(fileName, fileUrl) {
   const url = `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`;
   const options = {
     method: 'post',
-    payload: {
-      From: from,
-      To: to,
-      ContentSid: contentSid,
-      ContentVariables: JSON.stringify({ '1': fileName, '2': fileUrl }),
-    },
+    payload: { From: from, To: to, Body: body },
     headers: { Authorization: 'Basic ' + Utilities.base64Encode(`${sid}:${token}`) },
     muteHttpExceptions: true,
   };

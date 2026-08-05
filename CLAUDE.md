@@ -31,11 +31,10 @@ trigger.
   - `checkForNewVideos()` — the trigger entry point. Lists files in the
     watched folder, filters to video mime types created after the last
     recorded check time, and calls `notifyNewVideo()` for each.
-  - `sendWhatsAppMessage(fileName, fileUrl)` — makes the raw Twilio REST
-    call (`UrlFetchApp.fetch`) using Basic Auth built from the Account
-    SID/Auth Token. Sends via `ContentSid` + `ContentVariables` (a Twilio
-    Content Template), not a plain `Body` — see the WhatsApp/Twilio
-    constraint below for why.
+  - `sendWhatsAppMessage(body)` — makes the raw Twilio REST call
+    (`UrlFetchApp.fetch`) using Basic Auth built from the Account SID/Auth
+    Token. Sends a plain free-text `Body` — see the WhatsApp/Twilio
+    constraint below for the limitation that comes with that.
   - `createTrigger()` / `deleteTriggers()` — manage the time-driven trigger
     that calls `checkForNewVideos()` every `POLL_INTERVAL_MINUTES` (10).
     Run `createTrigger()` manually once after deploying; it's idempotent
@@ -59,18 +58,18 @@ monotonic relative to script run order.
 All configuration lives in Script Properties (Project Settings > Script
 Properties in the Apps Script editor), not in code: `FOLDER_ID`,
 `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`,
-`TWILIO_WHATSAPP_TO`, `TWILIO_CONTENT_SID`. `sendWhatsAppMessage()`
-validates all five Twilio properties are present and throws with the
-specific missing names if not.
+`TWILIO_WHATSAPP_TO`. `sendWhatsAppMessage()` validates all four Twilio
+properties are present and throws with the specific missing names if not.
 
 ### WhatsApp/Twilio constraint to keep in mind
 
 WhatsApp requires an approved Content Template for business-initiated
 messages sent outside a 24-hour session window (i.e. whenever the recipient
 hasn't messaged in recently) — Twilio rejects a plain free-text `Body` with
-error 21654 in that case. Because new-video notifications fire
-unpredictably, this script always sends via `ContentSid` +
-`ContentVariables` rather than `Body`, so it works regardless of the
-session window. The template (created in Twilio's Content Template Builder)
-must have exactly two variables: `{{1}}` filename, `{{2}}` Drive link — see
-README.md for how to create it and the sandbox join-code flow.
+error 21654 in that case. Creating a Content Template requires a paid
+(upgraded) Twilio account, which this project intentionally avoids, so
+`sendWhatsAppMessage()` sticks with plain `Body` text. The practical
+consequence: if the recipient hasn't messaged the sandbox number within the
+last 24 hours when a new video is detected, that notification is silently
+dropped (logged via `console.error`, nothing else). See README.md for the
+sandbox join-code flow and the session-window workaround.

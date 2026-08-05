@@ -37,8 +37,6 @@ so re-runs don't re-notify on old files.
      `whatsapp:+14155238886` (the sandbox number)
    - `TWILIO_WHATSAPP_TO` — recipient's WhatsApp number, e.g.
      `whatsapp:+972501234567`
-   - `TWILIO_CONTENT_SID` — Content Template SID (starts with `HX...`), see
-     below
 5. In the Apps Script editor, run `createTrigger` once (manually, via the
    Run button) to schedule polling. Re-running it is safe — it clears any
    existing triggers first.
@@ -47,18 +45,19 @@ so re-runs don't re-notify on old files.
 
 - With the Twilio sandbox, the recipient must first send the sandbox's join
   code to the sandbox number from WhatsApp before they can receive messages.
-- WhatsApp requires an approved Content Template for business-initiated
-  messages sent outside a 24-hour session window (i.e. any time the
-  recipient hasn't messaged in recently) — a plain free-text `Body` is
-  rejected with Twilio error 21654 in that case. Since new-video
-  notifications fire unpredictably, this script always sends via
-  `ContentSid` + `ContentVariables` rather than `Body`.
-- To create the template: Twilio Console → **Messaging → Content Template
-  Builder** → new template, type **Text**, category **Utility**, body:
-  ```
-  New video uploaded: {{1}}
-  {{2}}
-  ```
-  Submit for WhatsApp approval, then copy its Content SID into the
-  `TWILIO_CONTENT_SID` script property. `{{1}}` is filled with the file
-  name, `{{2}}` with its Drive URL.
+- This script sends plain free-text messages (`Body`), which Twilio only
+  allows within a 24-hour session window after the recipient last messaged
+  the sandbox number in. Outside that window, Twilio rejects the send with
+  error 21654 (`ContentSid Required`) — WhatsApp requires an approved
+  Content Template for messages sent outside the window, and creating one
+  requires a paid (upgraded) Twilio account.
+- **Workaround while on the free sandbox**: have the recipient send any
+  message to the sandbox WhatsApp number periodically (at least once every
+  24 hours) to keep the session window open. If the window has lapsed when
+  a new video is detected, that notification is silently dropped — it's
+  logged as an error in the Apps Script Executions log, but nothing else
+  is retried or alerted.
+- If this needs to be reliable regardless of the session window, either
+  upgrade the Twilio account and switch to a Content Template
+  (`ContentSid` + `ContentVariables` instead of `Body`), or use a
+  different notification channel entirely (e.g. a free Telegram bot).
