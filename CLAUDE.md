@@ -13,7 +13,8 @@ trigger.
 ## Commands
 
 - `clasp push` — upload `src/` to the linked Apps Script project.
-- `clasp open` — open the project in the Apps Script web editor.
+- `clasp open-script` — open the project in the Apps Script web editor
+  (older clasp versions used `clasp open`).
 - `clasp login` — authenticate clasp with Google (one-time, per machine).
 - There is no local build, lint, or test runner. Code changes are verified
   by pushing and running functions from the Apps Script editor (or via
@@ -30,17 +31,19 @@ trigger.
   - `checkForNewVideos()` — the trigger entry point. Lists files in the
     watched folder, filters to video mime types created after the last
     recorded check time, and calls `notifyNewVideo()` for each.
-  - `sendWhatsAppMessage(body)` — makes the raw Twilio REST call
-    (`UrlFetchApp.fetch`) using Basic Auth built from the Account SID/Auth
-    Token.
+  - `sendWhatsAppMessage(fileName, fileUrl)` — makes the raw Twilio REST
+    call (`UrlFetchApp.fetch`) using Basic Auth built from the Account
+    SID/Auth Token. Sends via `ContentSid` + `ContentVariables` (a Twilio
+    Content Template), not a plain `Body` — see the WhatsApp/Twilio
+    constraint below for why.
   - `createTrigger()` / `deleteTriggers()` — manage the time-driven trigger
     that calls `checkForNewVideos()` every `POLL_INTERVAL_MINUTES` (10).
     Run `createTrigger()` manually once after deploying; it's idempotent
     (clears existing triggers before creating a new one).
-- `src/appsscript.json` — the Apps Script manifest. Declares the OAuth
-  scopes the script needs: `drive.readonly` (list/read files),
-  `script.external_request` (call the Twilio API), `script.scriptapp`
-  (manage triggers).
+- `src/appsscript.json` — the Apps Script manifest. No explicit
+  `oauthScopes` are declared; Apps Script auto-detects the scopes it needs
+  (Drive read, external HTTP requests, trigger management) from the APIs
+  the code actually calls (`DriveApp`, `UrlFetchApp`, `ScriptApp`).
 
 ### Dedup / state model
 
@@ -56,15 +59,18 @@ monotonic relative to script run order.
 All configuration lives in Script Properties (Project Settings > Script
 Properties in the Apps Script editor), not in code: `FOLDER_ID`,
 `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`,
-`TWILIO_WHATSAPP_TO`. `sendWhatsAppMessage()` validates all four Twilio
-properties are present and throws with the specific missing names if not.
+`TWILIO_WHATSAPP_TO`, `TWILIO_CONTENT_SID`. `sendWhatsAppMessage()`
+validates all five Twilio properties are present and throws with the
+specific missing names if not.
 
 ### WhatsApp/Twilio constraint to keep in mind
 
-Twilio (and WhatsApp generally) only allows arbitrary free-text messages
-within a 24-hour window after the recipient last messaged in, or when using
-the sandbox after they've joined it. Outside that window, or on a
-production WhatsApp sender, messages must use a pre-approved template —
-`notifyNewVideo()`'s freeform message body would need to be replaced with a
-template call if/when this moves off the sandbox. See README.md for the
-sandbox join-code flow.
+WhatsApp requires an approved Content Template for business-initiated
+messages sent outside a 24-hour session window (i.e. whenever the recipient
+hasn't messaged in recently) — Twilio rejects a plain free-text `Body` with
+error 21654 in that case. Because new-video notifications fire
+unpredictably, this script always sends via `ContentSid` +
+`ContentVariables` rather than `Body`, so it works regardless of the
+session window. The template (created in Twilio's Content Template Builder)
+must have exactly two variables: `{{1}}` filename, `{{2}}` Drive link — see
+README.md for how to create it and the sandbox join-code flow.

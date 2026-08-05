@@ -28,8 +28,8 @@ so re-runs don't re-notify on old files.
    ```
    clasp push
    ```
-4. Open the project (`clasp open`) and set these Script Properties under
-   **Project Settings > Script Properties**:
+4. Open the project (`clasp open-script`) and set these Script Properties
+   under **Project Settings > Script Properties**:
    - `FOLDER_ID` — ID of the Drive folder to watch (from its URL)
    - `TWILIO_ACCOUNT_SID` — from the Twilio console
    - `TWILIO_AUTH_TOKEN` — from the Twilio console
@@ -37,6 +37,8 @@ so re-runs don't re-notify on old files.
      `whatsapp:+14155238886` (the sandbox number)
    - `TWILIO_WHATSAPP_TO` — recipient's WhatsApp number, e.g.
      `whatsapp:+972501234567`
+   - `TWILIO_CONTENT_SID` — Content Template SID (starts with `HX...`), see
+     below
 5. In the Apps Script editor, run `createTrigger` once (manually, via the
    Run button) to schedule polling. Re-running it is safe — it clears any
    existing triggers first.
@@ -45,7 +47,18 @@ so re-runs don't re-notify on old files.
 
 - With the Twilio sandbox, the recipient must first send the sandbox's join
   code to the sandbox number from WhatsApp before they can receive messages.
-- Free-form text (like the message this script sends) only works within a
-  24-hour window after the recipient last messaged in. Outside that window,
-  or when using a production (non-sandbox) WhatsApp sender, Twilio requires
-  a pre-approved message template instead of arbitrary text.
+- WhatsApp requires an approved Content Template for business-initiated
+  messages sent outside a 24-hour session window (i.e. any time the
+  recipient hasn't messaged in recently) — a plain free-text `Body` is
+  rejected with Twilio error 21654 in that case. Since new-video
+  notifications fire unpredictably, this script always sends via
+  `ContentSid` + `ContentVariables` rather than `Body`.
+- To create the template: Twilio Console → **Messaging → Content Template
+  Builder** → new template, type **Text**, category **Utility**, body:
+  ```
+  New video uploaded: {{1}}
+  {{2}}
+  ```
+  Submit for WhatsApp approval, then copy its Content SID into the
+  `TWILIO_CONTENT_SID` script property. `{{1}}` is filled with the file
+  name, `{{2}}` with its Drive URL.
