@@ -1,15 +1,17 @@
 # watch_drive_and_notify
 
 Google Apps Script that watches a Google Drive folder for newly added video
-files and sends a WhatsApp notification (via Twilio) when one appears.
+files and sends a WhatsApp notification (via Meta's WhatsApp Business Cloud
+API) when one appears.
 
 ## How it works
 
-`checkForNewVideos()` runs on a time-driven trigger every 10 minutes. It
-lists the files in the configured Drive folder, filters for video mime types
-created since the last run, and sends a WhatsApp message via the Twilio API
-for each new one. The last-checked timestamp is stored in Script Properties
-so re-runs don't re-notify on old files.
+`checkForNewVideos()` runs on a time-driven trigger every
+`POLL_INTERVAL_MINUTES` (5). It lists the files in the configured Drive
+folder, filters for video mime types created since the last run, and sends
+a WhatsApp template message via the Cloud API for each new one. The
+last-checked timestamp is stored in Script Properties so re-runs don't
+re-notify on old files.
 
 ## Setup
 
@@ -18,6 +20,10 @@ so re-runs don't re-notify on old files.
    npm install -g @google/clasp
    clasp login
    ```
+   If `clasp create`/`clasp push` fails with `Insufficient Permission`,
+   enable the Apps Script API at
+   https://script.google.com/home/usersettings, then `clasp logout` and
+   `clasp login` again to refresh the token.
 2. Create the Apps Script project and link it to this repo:
    ```
    clasp create --type standalone --title "Drive to WhatsApp Notifier" --rootDir src
@@ -30,34 +36,45 @@ so re-runs don't re-notify on old files.
    ```
 4. Open the project (`clasp open-script`) and set these Script Properties
    under **Project Settings > Script Properties**:
-   - `FOLDER_ID` — ID of the Drive folder to watch (from its URL)
-   - `TWILIO_ACCOUNT_SID` — from the Twilio console
-   - `TWILIO_AUTH_TOKEN` — from the Twilio console
-   - `TWILIO_WHATSAPP_FROM` — Twilio WhatsApp sender, e.g.
-     `whatsapp:+14155238886` (the sandbox number)
-   - `TWILIO_WHATSAPP_TO` — recipient's WhatsApp number, e.g.
-     `whatsapp:+972501234567`
+   - `FOLDER_ID` — ID of the Drive folder to watch (the part of its URL
+     after `/folders/`)
+   - `META_PHONE_NUMBER_ID` — from Meta App Dashboard > WhatsApp > API
+     Setup
+   - `META_ACCESS_TOKEN` — access token from the same page (temporary,
+     ~24h — see below for a permanent one)
+   - `META_RECIPIENT_NUMBER` — recipient's WhatsApp number in E.164
+     without the `+`, e.g. `972501234567`
+   - `META_TEMPLATE_NAME` — approved template name, e.g. `hello_world`
 5. In the Apps Script editor, run `createTrigger` once (manually, via the
    Run button) to schedule polling. Re-running it is safe — it clears any
    existing triggers first.
 
-## Twilio WhatsApp notes
+## Meta WhatsApp Cloud API notes
 
-- With the Twilio sandbox, the recipient must first send the sandbox's join
-  code to the sandbox number from WhatsApp before they can receive messages.
-- This script sends plain free-text messages (`Body`), which Twilio only
-  allows within a 24-hour session window after the recipient last messaged
-  the sandbox number in. Outside that window, Twilio rejects the send with
-  error 21654 (`ContentSid Required`) — WhatsApp requires an approved
-  Content Template for messages sent outside the window, and creating one
-  requires a paid (upgraded) Twilio account.
-- **Workaround while on the free sandbox**: have the recipient send any
-  message to the sandbox WhatsApp number periodically (at least once every
-  24 hours) to keep the session window open. If the window has lapsed when
-  a new video is detected, that notification is silently dropped — it's
-  logged as an error in the Apps Script Executions log, but nothing else
-  is retried or alerted.
-- If this needs to be reliable regardless of the session window, either
-  upgrade the Twilio account and switch to a Content Template
-  (`ContentSid` + `ContentVariables` instead of `Body`), or use a
-  different notification channel entirely (e.g. a free Telegram bot).
+- WhatsApp requires all business-initiated messages to use a pre-approved
+  template — there's no freeform-text option, regardless of session
+  window. Unlike Twilio, Meta doesn't charge to create/submit templates.
+- **Getting started (free tier)**: create an app at
+  https://developers.facebook.com, use the WhatsApp Cloud API "Get
+  started" flow (https://developers.facebook.com/docs/whatsapp/cloud-api/get-started)
+  to provision a free test number, add your recipient's number as a
+  verified tester (a code is sent to their WhatsApp to confirm), and send
+  the default `hello_world` template to confirm the pipeline works.
+- `hello_world` has fixed content ("Hello World") and no variables, so
+  notifications sent with it won't include the filename/link. To get real
+  content, create a custom template in Meta's Content/Template Manager
+  (free) with a body like:
+  ```
+  New video uploaded: {{1}}
+  {{2}}
+  ```
+  Category **Utility**, submit for approval (usually fast), then set
+  `META_TEMPLATE_NAME` to its name. `sendWhatsAppTemplate()` automatically
+  fills `{{1}}` with the filename and `{{2}}` with the Drive link for any
+  template name other than `hello_world`.
+- **Permanent access token**: the token from the "Get started" page
+  expires in ~24 hours, which isn't enough for an indefinitely-running
+  trigger. Generate a long-lived one via Meta Business Settings > System
+  Users: create a System User, assign it the app, generate a token with
+  `whatsapp_business_messaging` permission and expiration set to "Never",
+  and use that for `META_ACCESS_TOKEN` instead.

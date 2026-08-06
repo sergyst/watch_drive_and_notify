@@ -2,23 +2,29 @@
  * Watch Drive and Notify
  *
  * Polls a Google Drive folder for newly added video files and sends a
- * WhatsApp notification (via Twilio) for each one found.
+ * WhatsApp notification (via Meta's WhatsApp Business Cloud API) for each
+ * one found.
  *
  * Required Script Properties (Project Settings > Script Properties):
- *   FOLDER_ID            - ID of the Google Drive folder to watch
- *   TWILIO_ACCOUNT_SID   - Twilio Account SID
- *   TWILIO_AUTH_TOKEN    - Twilio Auth Token
- *   TWILIO_WHATSAPP_FROM - Twilio WhatsApp sender, e.g. "whatsapp:+14155238886"
- *   TWILIO_WHATSAPP_TO   - Recipient WhatsApp number, e.g. "whatsapp:+972501234567"
+ *   FOLDER_ID              - ID of the Google Drive folder to watch
+ *   META_PHONE_NUMBER_ID   - Phone Number ID of the WhatsApp sender (from
+ *                            Meta App Dashboard > WhatsApp > API Setup)
+ *   META_ACCESS_TOKEN      - Access token for the Cloud API. The token from
+ *                            the API Setup page is temporary (~24h); use a
+ *                            System User permanent token for real use.
+ *   META_RECIPIENT_NUMBER  - Recipient's WhatsApp number in E.164 without
+ *                            the "+", e.g. "972501234567"
+ *   META_TEMPLATE_NAME     - Name of the approved message template to send,
+ *                            e.g. "hello_world" (fixed content, no
+ *                            variables) or a custom one with two body
+ *                            variables: {{1}} filename, {{2}} link.
  *
- * This sends plain free-text messages (Body), which Twilio only allows
- * within a 24h WhatsApp session window since the recipient last messaged
- * in (or right after they join the sandbox). Outside that window Twilio
- * rejects the send with error 21654, requiring an approved Content
- * Template instead - that needs a paid Twilio account, so isn't used here.
- * Have the recipient re-message the sandbox number periodically to keep
- * the window open. A failed send is logged via console.error but does not
- * retry or alert anywhere else.
+ * WhatsApp requires all business-initiated messages to use a pre-approved
+ * template (Meta's template approval is free, unlike Twilio's, which
+ * requires a paid account). notifyNewVideo() fills the template's two body
+ * variables when a custom template is configured; for the default
+ * "hello_world" template (which has no variables) the video info is not
+ * included in the message body.
  *
  * Entry points:
  *   checkForNewVideos() - run on a time-driven trigger (see createTrigger)
@@ -27,11 +33,13 @@
 
 const PROP_FOLDER_ID = 'FOLDER_ID';
 const PROP_LAST_CHECK = 'LAST_CHECK_TIME';
-const PROP_TWILIO_SID = 'TWILIO_ACCOUNT_SID';
-const PROP_TWILIO_TOKEN = 'TWILIO_AUTH_TOKEN';
-const PROP_TWILIO_FROM = 'TWILIO_WHATSAPP_FROM';
-const PROP_TWILIO_TO = 'TWILIO_WHATSAPP_TO';
+const PROP_META_PHONE_NUMBER_ID = 'META_PHONE_NUMBER_ID';
+const PROP_META_ACCESS_TOKEN = 'META_ACCESS_TOKEN';
+const PROP_META_RECIPIENT = 'META_RECIPIENT_NUMBER';
+const PROP_META_TEMPLATE_NAME = 'META_TEMPLATE_NAME';
 
+const META_API_VERSION = 'v21.0';
+const META_TEMPLATE_LANGUAGE = 'en_US';
 const POLL_INTERVAL_MINUTES = 10;
 
 function checkForNewVideos() {
@@ -63,39 +71,61 @@ function isVideo(file) {
 }
 
 function notifyNewVideo(file) {
-  const message = `New video uploaded: ${file.getName()}\n${file.getUrl()}`;
-  sendWhatsAppMessage(message);
+  sendWhatsAppTemplate(file.getName(), file.getUrl());
 }
 
-function sendWhatsAppMessage(body) {
+function sendWhatsAppTemplate(fileName, fileUrl) {
   const props = PropertiesService.getScriptProperties();
-  const sid = props.getProperty(PROP_TWILIO_SID);
-  const token = props.getProperty(PROP_TWILIO_TOKEN);
-  const from = props.getProperty(PROP_TWILIO_FROM);
-  const to = props.getProperty(PROP_TWILIO_TO);
+  const phoneNumberId = props.getProperty(PROP_META_PHONE_NUMBER_ID);
+  const accessToken = props.getProperty(PROP_META_ACCESS_TOKEN);
+  const to = props.getProperty(PROP_META_RECIPIENT);
+  const templateName = props.getProperty(PROP_META_TEMPLATE_NAME);
 
   const missing = [
-    [PROP_TWILIO_SID, sid],
-    [PROP_TWILIO_TOKEN, token],
-    [PROP_TWILIO_FROM, from],
-    [PROP_TWILIO_TO, to],
+    [PROP_META_PHONE_NUMBER_ID, phoneNumberId],
+    [PROP_META_ACCESS_TOKEN, accessToken],
+    [PROP_META_RECIPIENT, to],
+    [PROP_META_TEMPLATE_NAME, templateName],
   ].filter(([, value]) => !value).map(([name]) => name);
   if (missing.length > 0) {
     throw new Error(`Missing script properties: ${missing.join(', ')}`);
   }
 
-  const url = `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`;
+  const payload = {
+    messaging_product: 'whatsapp',
+    to: to,
+    type: 'template',
+    template: {
+      name: templateName,
+      language: { code: META_TEMPLATE_LANGUAGE },
+    },
+  };
+
+  if (templateName !== 'hello_world') {
+    payload.template.components = [
+      {
+        type: 'body',
+        parameters: [
+          { type: 'text', text: fileName },
+          { type: 'text', text: fileUrl },
+        ],
+      },
+    ];
+  }
+
+  const url = `https://graph.facebook.com/${META_API_VERSION}/${phoneNumberId}/messages`;
   const options = {
     method: 'post',
-    payload: { From: from, To: to, Body: body },
-    headers: { Authorization: 'Basic ' + Utilities.base64Encode(`${sid}:${token}`) },
+    contentType: 'application/json',
+    payload: JSON.stringify(payload),
+    headers: { Authorization: `Bearer ${accessToken}` },
     muteHttpExceptions: true,
   };
 
   const response = UrlFetchApp.fetch(url, options);
   const code = response.getResponseCode();
   if (code >= 300) {
-    console.error(`Twilio send failed (${code}): ${response.getContentText()}`);
+    console.error(`WhatsApp send failed (${code}): ${response.getContentText()}`);
   }
 }
 
